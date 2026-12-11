@@ -8,7 +8,7 @@
   var DATA = window.RADAR;
   if (!DATA) return;
   var app = document.getElementById('board');
-  var state = { q: '', category: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
+  var state = { q: '', category: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null, age: 'all' };
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   function fmtUsd(n) {
@@ -176,6 +176,7 @@
     var q = state.q.trim().toLowerCase();
     return DATA.rows.filter(function (r) {
       if (state.category !== 'all' && r.category !== state.category) return false;
+      if (state.age !== 'all' && ageBucketOf(r) !== state.age) return false;
       if (!q) return true;
       var hay = [r.name, r.slug, r.category, (r.chains || []).join(' ')].join(' ').toLowerCase();
       return hay.indexOf(q) >= 0;
@@ -241,6 +242,187 @@
     );
   }
 
+  // Biggest movers: the week's sharpest TVL swings among the ranked board. A swing is usually
+  // one vault moving or a reclassification, so the panel shows the move next to the implied
+  // value instead of ranking by the swing alone: the swing says look, the value still decides.
+  function moversPanel() {
+    var withChange = DATA.rows.filter(function (r) { return r.change_7d !== null && r.change_7d !== undefined && isFinite(r.change_7d); });
+    var movers = withChange.slice().sort(function (a, b) { return Math.abs(b.change_7d) - Math.abs(a.change_7d); }).slice(0, 8);
+    var grid = movers.length === 0
+      ? el('p', { class: 'sub', text: 'No seven-day change is recorded for any row on this board.' })
+      : el('div', { class: 'mover-grid' },
+        movers.map(function (r) {
+          var up = r.change_7d >= 0;
+          return el('article', {
+            class: 'mover', tabindex: '0', role: 'button',
+            'aria-label': r.name + ', seven-day change ' + fmtPct(r.change_7d) + ', implied value ' + fmtUsd(r.implied_value_usd),
+            onclick: function () { openDetail(r.slug); },
+            onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(r.slug); } }
+          },
+            el('span', { class: 'mover-dir ' + (up ? 'pos' : 'neg'), text: (up ? '▲ ' : '▼ ') + fmtPct(r.change_7d) }),
+            el('b', { text: r.name }),
+            el('span', { class: 'sub', text: 'Rank ' + r.rank + ' · ' + (r.category || 'Other') }),
+            el('span', { class: 'value', text: fmtUsd(r.implied_value_usd) })
+          );
+        })
+      );
+    return el('section', { class: 'movers', 'aria-label': 'Biggest seven-day TVL movers' },
+      el('h2', { text: 'Biggest movers this week' }),
+      el('p', { class: 'sub', text: 'The sharpest seven-day TVL changes on the board. A swing is a signal to look, not a rank: the implied value beside it is what the model still says.' }),
+      grid
+    );
+  }
+
+  // Category strip: one card per category with its size, its middle implied value and its
+  // strongest protocol. The median, not the mean, so one giant does not speak for the group.
+  function categoryMedian(values) {
+    if (values.length === 0) return null;
+    var ordered = values.slice().sort(function (a, b) { return a - b; });
+    var mid = Math.floor(ordered.length / 2);
+    if (ordered.length % 2 === 1) return ordered[mid];
+    return Math.round((ordered[mid - 1] + ordered[mid]) / 2);
+  }
+  function categoryStrip() {
+    var groups = {};
+    DATA.rows.forEach(function (r) {
+      var key = r.category || 'Other';
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(r);
+    });
+    var cards = Object.keys(groups).map(function (key) {
+      var members = groups[key].slice().sort(function (a, b) { return b.implied_value_usd - a.implied_value_usd; });
+      var median = categoryMedian(members.map(function (r) { return r.implied_value_usd; }));
+      return { name: key, count: members.length, median: median, top: members[0] };
+    }).sort(function (a, b) { return (b.median || 0) - (a.median || 0); });
+    return el('section', { class: 'cat-strip', 'aria-label': 'Categories at a glance' },
+      cards.map(function (c) {
+        return el('article', { class: 'cat-card' },
+          el('b', { text: c.name }),
+          el('span', { class: 'sub', text: c.count + (c.count === 1 ? ' protocol' : ' protocols') }),
+          el('span', { class: 'num', text: 'Median ' + fmtUsd(c.median) }),
+          el('span', { class: 'sub', text: 'Top: ' + c.top.name + ' · ' + fmtUsd(c.top.implied_value_usd) })
+        );
+      })
+    );
+  }
+
+  // CSV export: the board as it is filtered and sorted right now, so a reader can take the
+  // numbers elsewhere without retyping them. A value is quoted only when it needs quoting.
+  function csvCell(value) {
+    if (value === null || value === undefined) return '';
+    var text = String(value);
+    if (text.indexOf(',') >= 0 || text.indexOf('"') >= 0 || text.indexOf('\n') >= 0) return '"' + text.replace(/"/g, '""') + '"';
+    return text;
+  }
+  function boardCsvText(list) {
+    var head = ['rank', 'name', 'category', 'tvl_usd', 'change_7d_pct', 'implied_value_usd'];
+    var lines = [head.join(',')];
+    list.forEach(function (r) {
+      lines.push([
+        csvCell(r.rank === undefined || r.rank === null ? 'live' : r.rank),
+        csvCell(r.name),
+        csvCell(r.category || 'Other'),
+        csvCell(r.tvl_usd),
+        csvCell(r.change_7d === null || r.change_7d === undefined ? '' : r.change_7d),
+        csvCell(r.implied_value_usd === undefined || r.implied_value_usd === null ? '' : r.implied_value_usd)
+      ].join(','));
+    });
+    return lines.join('\n') + '\n';
+  }
+  function downloadBoardCsv(list) {
+    var text = boardCsvText(list);
+    var blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = 'token-radar-board.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // Age buckets: how long a protocol has run with no token. The buckets follow the model's
+  // own shape: young and unproven, a year of waiting, the two-year hump, and past it.
+  var AGE_BUCKETS = [
+    { key: 'all', label: 'All ages' },
+    { key: 'under-90', label: 'Under 90 days' },
+    { key: '90-365', label: '90 days to 1 year' },
+    { key: '1-2y', label: '1 to 2 years' },
+    { key: 'over-2y', label: 'Over 2 years' },
+    { key: 'unknown', label: 'Unknown' }
+  ];
+  function ageBucketOf(row) {
+    var age = row.age_days;
+    if (age === null || age === undefined) return 'unknown';
+    if (age < 90) return 'under-90';
+    if (age < 365) return '90-365';
+    if (age <= 730) return '1-2y';
+    return 'over-2y';
+  }
+  function ageBucketCounts() {
+    var counts = { all: DATA.rows.length, 'under-90': 0, '90-365': 0, '1-2y': 0, 'over-2y': 0, unknown: 0 };
+    DATA.rows.forEach(function (r) { counts[ageBucketOf(r)] += 1; });
+    return counts;
+  }
+  function ageChipButtons() {
+    var counts = ageBucketCounts();
+    return AGE_BUCKETS.map(function (b) {
+      return el('button', {
+        type: 'button', class: 'chip', 'aria-pressed': state.age === b.key ? 'true' : 'false',
+        text: b.label + ' (' + counts[b.key] + ')',
+        onclick: function () { state.age = state.age === b.key ? 'all' : b.key; writeHash(); render(); }
+      });
+    });
+  }
+
+  // Combined implied value: the total the current view claims, so a filter's weight is
+  // visible next to its row count instead of only in the table's last column.
+  function combinedImplied(list) {
+    return list.reduce(function (sum, r) { return sum + (r.implied_value_usd || 0); }, 0);
+  }
+  function countText() {
+    if (state.tab === 'live') return DATA.live.length + ' live-token protocols';
+    var list = rows();
+    return list.length + ' rows shown · ' + fmtUsd(combinedImplied(list)) + ' combined implied value';
+  }
+
+  // Distribution chart: the top twenty protocols by implied value as horizontal bars, drawn
+  // as inline SVG so the page stays self-contained. The first bar sets the scale, and a
+  // dashed line marks the median of the twenty, so the skew is visible at a glance.
+  function svgText(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function distributionChart() {
+    var top = DATA.rows.slice(0, 20);
+    var max = top.length > 0 ? top[0].implied_value_usd : 1;
+    var median = categoryMedian(top.map(function (r) { return r.implied_value_usd; })) || 0;
+    var rowH = 26, padTop = 8, padLeft = 200, padRight = 96, barH = 14;
+    var width = 640;
+    var height = padTop + top.length * rowH + 8;
+    var innerW = width - padLeft - padRight;
+    var medianX = padLeft + Math.round((median / max) * innerW);
+    var parts = [];
+    top.forEach(function (r, i) {
+      var y = padTop + i * rowH;
+      var w = Math.max(2, Math.round((r.implied_value_usd / max) * innerW));
+      var gold = r.rank <= 3;
+      parts.push('<text x="' + (padLeft - 8) + '" y="' + (y + 12) + '" text-anchor="end" class="chart-name">' + svgText(r.rank + '. ' + r.name) + '</text>');
+      parts.push('<rect x="' + padLeft + '" y="' + y + '" width="' + w + '" height="' + barH + '" rx="3" class="' + (gold ? 'chart-bar gold' : 'chart-bar') + '"/>');
+      parts.push('<text x="' + (padLeft + w + 8) + '" y="' + (y + 12) + '" class="chart-value">' + svgText(fmtUsd(r.implied_value_usd)) + '</text>');
+    });
+    parts.push('<line x1="' + medianX + '" y1="' + padTop + '" x2="' + medianX + '" y2="' + (height - 8) + '" class="chart-median"/>');
+    var chart = el('div', { class: 'chart-wrap' });
+    chart.innerHTML = '<svg class="chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="Implied value of the top twenty protocols, longest bar first">' + parts.join('') + '</svg>';
+    var share = top.length > 0 ? Math.round((combinedImplied(top) / combinedImplied(DATA.rows)) * 100) : 0;
+    return el('section', { class: 'dist', 'aria-label': 'Implied value distribution' },
+      el('h2', { text: 'Where the implied value sits' }),
+      el('p', { class: 'sub', text: 'The top twenty protocols by implied value. The first bar is the whole scale: everything else is measured against it. The dashed line is the median of the twenty, ' + fmtUsd(median) + '.' }),
+      chart,
+      el('p', { class: 'sub', text: 'The top twenty hold ' + share + '% of the board’s combined implied value, so the radar’s head is heavy and its tail is long.' })
+    );
+  }
+
   function controls() {
     var categories = Array.from(new Set(DATA.rows.map(function (r) { return r.category || 'Other'; }))).sort();
     var search = el('input', { type: 'search', id: 'q', placeholder: 'Search name, category or chain', value: state.q, 'aria-label': 'Search the board' });
@@ -256,7 +438,9 @@
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
-      el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
+      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Export' }), el('button', { class: 'button', type: 'button', text: 'Export CSV', onclick: function () { downloadBoardCsv(state.tab === 'pre-token' ? sortedRows(rows()) : DATA.live.slice()); } })),
+      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Age without a token' }), el('div', { class: 'chips' }, ageChipButtons())),
+      el('span', { class: 'count', text: countText() })
     );
   }
 
@@ -435,8 +619,11 @@
     shell.appendChild(header());
     shell.appendChild(lede());
     shell.appendChild(leaders());
+    if (state.tab === 'pre-token') shell.appendChild(moversPanel());
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
+    if (state.tab === 'pre-token') shell.appendChild(categoryStrip());
+    if (state.tab === 'pre-token') shell.appendChild(distributionChart());
     if (state.tab === 'pre-token') shell.appendChild(modelPanel());
     shell.appendChild(foot());
     app.appendChild(shell);

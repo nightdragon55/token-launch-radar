@@ -164,3 +164,45 @@ tbody tr.top3 td:first-child { color: var(--gold); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* Biggest movers: a panel of the week's sharpest swings, four cards across, each one a
+   button into the same detail view the table rows open. */
+.movers { margin-top: var(--step-4); padding: var(--step-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); display: grid; gap: var(--step-3); }
+.movers h2 { font-size: 20px; }
+.movers > .sub { color: var(--muted); font-size: 13px; }
+.mover-grid { display: flex; gap: var(--step-3); overflow-x: auto; padding-bottom: var(--step-1); }
+.mover { flex: 0 0 208px; display: grid; gap: var(--step-1); padding: var(--step-3) var(--step-4); background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-control); cursor: pointer; }
+.mover:hover { border-color: var(--accent); }
+.mover-dir { font-family: var(--font-num); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mover b { font-size: 15px; font-weight: 650; }
+.mover .value { font-family: var(--font-num); font-size: 15px; font-weight: 600; color: var(--accent-deep); }
+
+/* Category strip: a sideways-scrolling row, one card per category, so the board's breadth is
+   visible without pushing the table down the page. */
+.cat-strip { display: flex; gap: var(--step-3); overflow-x: auto; padding: var(--step-1) 2px var(--step-3); margin-top: var(--step-4); }
+.cat-card { flex: 0 0 210px; display: grid; gap: var(--step-1); padding: var(--step-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); }
+.cat-card b { font-size: 14px; font-weight: 650; }
+.cat-card .num { font-size: 14px; }
+
+@media (max-width: 900px) {
+  .mover { flex-basis: 180px; }
+  .cat-card { flex-basis: 180px; }
+}
+
+/* Age chips: one button per age bucket, with the bucket's size in the label, so the board can
+   be read by how long each protocol has waited. The pressed chip is filled. */
+.chips { display: flex; flex-wrap: wrap; gap: var(--step-1); }
+.chip { min-height: 30px; padding: 0 var(--step-3); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 13px; white-space: nowrap; }
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+
+/* Distribution chart: the top twenty as horizontal bars. The bars are teal, the top three
+   gold, the median a dashed line; the names sit to the left, the values to the right. */
+.dist { margin-top: var(--step-4); padding: var(--step-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); display: grid; gap: var(--step-3); }
+.dist h2 { font-size: 20px; }
+.dist > .sub { color: var(--muted); font-size: 13px; }
+.chart { width: 100%; height: auto; display: block; }
+.chart-name { font: 12px var(--font-body); fill: var(--ink); }
+.chart-value { font: 12px var(--font-num); fill: var(--muted); }
+.chart-bar { fill: var(--accent); }
+.chart-bar.gold { fill: var(--gold); }
+.chart-median { stroke: var(--gold); stroke-width: 1.5; stroke-dasharray: 5 4; }
